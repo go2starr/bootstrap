@@ -1,0 +1,11 @@
+.env
+.env.*
+*.env
+*.env.op
+*.key
+*.pem
+*.pfx
+*.p12
+*.log
+tmp/
+.DS_Store
