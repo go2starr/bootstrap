@@ -28,15 +28,15 @@ smoke() {
 
 install_prereqs_macos() {
   command -v git >/dev/null 2>&1 || brew install git
-  brew list --cask 1password >/dev/null 2>&1 || brew install --cask 1password
-  brew list --cask 1password-cli >/dev/null 2>&1 || brew install --cask 1password-cli
-  brew list chezmoi >/dev/null 2>&1 || brew install chezmoi
+  [ -d "/Applications/1Password.app" ] || brew install --cask 1password
+  command -v op >/dev/null 2>&1 || brew install --cask 1password-cli
+  command -v chezmoi >/dev/null 2>&1 || brew install chezmoi
 }
 
 install_prereqs_linux() {
   command -v git >/dev/null 2>&1 || sudo apt-get install -y git
 
-  if ! command -v op >/dev/null 2>&1; then
+  if [ ! -f /etc/apt/sources.list.d/1password.list ]; then
     curl -sS https://downloads.1password.com/linux/keys/1password.asc |
       sudo gpg --dearmor --output /usr/share/keyrings/1password-archive-keyring.gpg
     echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/amd64 stable main' |
@@ -47,20 +47,24 @@ install_prereqs_linux() {
     curl -sS https://downloads.1password.com/linux/keys/1password.asc |
       sudo gpg --dearmor --output /usr/share/debsig/keyrings/AC2D62742012EA22/debsig.gpg
     sudo apt-get update
-    sudo apt-get install -y 1password-cli
   fi
+
+  command -v op >/dev/null 2>&1 || sudo apt-get install -y 1password-cli
 
   # Headless test VMs have no desktop session; only install the desktop app
-  # where one is actually present (real personal Linux desktops).
-  if [ -n "${DISPLAY:-}" ] || [ -n "${XDG_SESSION_TYPE:-}" ]; then
-    dpkg -s 1password >/dev/null 2>&1 || {
-      curl -sS https://downloads.1password.com/linux/debian/amd64/1password-latest.deb -o /tmp/1password-latest.deb
-      sudo apt-get install -y /tmp/1password-latest.deb
-      rm -f /tmp/1password-latest.deb
-    }
-  fi
+  # where one is actually present (real personal Linux desktops). A plain
+  # SSH/tty login also sets XDG_SESSION_TYPE (e.g. "tty"), so check for a
+  # graphical session type specifically rather than any non-empty value.
+  case "${XDG_SESSION_TYPE:-}" in
+    x11|wayland)
+      dpkg -s 1password >/dev/null 2>&1 || sudo apt-get install -y 1password
+      ;;
+  esac
 
-  command -v chezmoi >/dev/null 2>&1 || sh -c "$(curl -fsLS get.chezmoi.io)"
+  command -v chezmoi >/dev/null 2>&1 || {
+    mkdir -p "$HOME/.local/bin"
+    sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+  }
 }
 
 install_prereqs() {
@@ -129,6 +133,11 @@ fetch_chezmoi_repo() {
 real_flow() {
   platform="$(detect_platform)"
   log "bootstrap platform: $platform"
+
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) PATH="$HOME/.local/bin:$PATH" ;;
+  esac
 
   install_prereqs "$platform"
   ensure_op_auth
