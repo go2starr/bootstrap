@@ -61,7 +61,10 @@ install_prereqs_linux() {
       ;;
   esac
 
-  command -v chezmoi >/dev/null 2>&1 || sh -c "$(curl -fsLS get.chezmoi.io)"
+  command -v chezmoi >/dev/null 2>&1 || {
+    mkdir -p "$HOME/.local/bin"
+    sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+  }
 }
 
 install_prereqs() {
@@ -130,6 +133,11 @@ fetch_chezmoi_repo() {
 real_flow() {
   platform="$(detect_platform)"
   log "bootstrap platform: $platform"
+
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) PATH="$HOME/.local/bin:$PATH" ;;
+  esac
 
   install_prereqs "$platform"
   ensure_op_auth
