@@ -26,16 +26,122 @@ smoke() {
   log "marker: $marker"
 }
 
+install_prereqs_macos() {
+  command -v git >/dev/null 2>&1 || brew install git
+  brew list --cask 1password >/dev/null 2>&1 || brew install --cask 1password
+  brew list --cask 1password-cli >/dev/null 2>&1 || brew install --cask 1password-cli
+  brew list chezmoi >/dev/null 2>&1 || brew install chezmoi
+}
+
+install_prereqs_linux() {
+  command -v git >/dev/null 2>&1 || sudo apt-get install -y git
+
+  if ! command -v op >/dev/null 2>&1; then
+    curl -sS https://downloads.1password.com/linux/keys/1password.asc |
+      sudo gpg --dearmor --output /usr/share/keyrings/1password-archive-keyring.gpg
+    echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/amd64 stable main' |
+      sudo tee /etc/apt/sources.list.d/1password.list >/dev/null
+    sudo mkdir -p /etc/debsig/policies/AC2D62742012EA22 /usr/share/debsig/keyrings/AC2D62742012EA22
+    curl -sS https://downloads.1password.com/linux/debian/debsig/1password.pol |
+      sudo tee /etc/debsig/policies/AC2D62742012EA22/1password.pol >/dev/null
+    curl -sS https://downloads.1password.com/linux/keys/1password.asc |
+      sudo gpg --dearmor --output /usr/share/debsig/keyrings/AC2D62742012EA22/debsig.gpg
+    sudo apt-get update
+    sudo apt-get install -y 1password-cli
+  fi
+
+  # Headless test VMs have no desktop session; only install the desktop app
+  # where one is actually present (real personal Linux desktops).
+  if [ -n "${DISPLAY:-}" ] || [ -n "${XDG_SESSION_TYPE:-}" ]; then
+    dpkg -s 1password >/dev/null 2>&1 || {
+      curl -sS https://downloads.1password.com/linux/debian/amd64/1password-latest.deb -o /tmp/1password-latest.deb
+      sudo apt-get install -y /tmp/1password-latest.deb
+      rm -f /tmp/1password-latest.deb
+    }
+  fi
+
+  command -v chezmoi >/dev/null 2>&1 || sh -c "$(curl -fsLS get.chezmoi.io)"
+}
+
+install_prereqs() {
+  case "$1" in
+    macos) install_prereqs_macos ;;
+    linux) install_prereqs_linux ;;
+    *) log "no prereq installer for platform: $1"; exit 1 ;;
+  esac
+}
+
+op_ready_headless() {
+  [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] || return 1
+  if ! op whoami >/dev/null 2>&1; then
+    log "1Password service account auth failed"
+    exit 1
+  fi
+  return 0
+}
+
+op_ready_interactive() {
+  log "Open 1Password, sign in with your account, then enable:"
+  log "  Settings > Developer > 'Integrate with 1Password CLI'"
+  i=0
+  while [ "$i" -lt 60 ]; do
+    if op whoami >/dev/null 2>&1; then
+      log "1Password CLI authenticated."
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 10
+  done
+  log "Timed out waiting for 1Password sign-in. Re-run bootstrap after signing in."
+  return 1
+}
+
+ensure_op_auth() {
+  op_ready_headless && return 0
+  op_ready_interactive
+}
+
+fetch_chezmoi_repo() {
+  repo_url="${CHEZMOI_REPO_SSH_URL:-}"
+  key_ref="${CHEZMOI_DEPLOY_KEY_OP_REF:-}"
+
+  if [ -z "$repo_url" ] || [ -z "$key_ref" ]; then
+    log "CHEZMOI_REPO_SSH_URL and CHEZMOI_DEPLOY_KEY_OP_REF must be set to apply a private chezmoi repo; skipping."
+    return 0
+  fi
+
+  command -v git >/dev/null 2>&1 || { log "git is required"; return 1; }
+
+  key_dir="$(mktemp -d)"
+  cleanup_key() { rm -rf "$key_dir"; }
+  trap cleanup_key EXIT INT TERM
+
+  ( umask 077; op read "$key_ref" > "$key_dir/deploy_key" )
+  chmod 600 "$key_dir/deploy_key"
+
+  GIT_SSH_COMMAND="ssh -i $key_dir/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$key_dir/known_hosts" \
+    chezmoi init --apply "$repo_url"
+
+  cleanup_key
+  trap - EXIT INT TERM
+}
+
+real_flow() {
+  platform="$(detect_platform)"
+  log "bootstrap platform: $platform"
+
+  install_prereqs "$platform"
+  ensure_op_auth
+  fetch_chezmoi_repo
+}
+
 main() {
   if [ "${BOOTSTRAP_SMOKE:-0}" = "1" ]; then
     smoke
     return 0
   fi
 
-  platform="$(detect_platform)"
-  log "bootstrap platform: $platform"
-  log "real bootstrap flow is not enabled yet; run with BOOTSTRAP_SMOKE=1 for VM validation"
-  exit 2
+  real_flow
 }
 
 main "$@"
